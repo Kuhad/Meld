@@ -1,0 +1,36 @@
+name: Build status APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Apply the change
+        run: git apply --3way meld-status-display.patch
+      - name: Get submodules
+        run: git submodule update --init --recursive --depth 1 metroproto opusDecoder/src/main/jni/libopus
+      - uses: ./.github/actions/prepare-ci-gradle
+        with:
+          cache-scope: status-apk
+          persist-configuration-cache: 'false'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          accept-android-sdk-licenses: false
+          packages: ''
+      - name: Install Android tools
+        run: android --sdk="$ANDROID_HOME" --no-metrics sdk install platform-tools < <(yes)
+      - name: Build debug APK
+        run: ./gradlew :androidApp:assembleStandardDebug --no-daemon "-Dorg.gradle.jvmargs=-Xmx8g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: meld-apk
+          path: androidApp/build/outputs/apk/standard/debug/*.apk
