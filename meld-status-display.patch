@@ -1,0 +1,108 @@
+diff --git a/shared/src/commonMain/composeResources/values/strings_meld.xml b/shared/src/commonMain/composeResources/values/strings_meld.xml
+index c982d21..27c2bb7 100644
+--- a/shared/src/commonMain/composeResources/values/strings_meld.xml
++++ b/shared/src/commonMain/composeResources/values/strings_meld.xml
+@@ -195,4 +195,6 @@
+     <string name="meld_liked_order_report">Copy a report of the liked songs order</string>
+     <!-- Translators: Description of the setting that copies a report of the liked songs order. -->
+     <string name="meld_liked_order_report_description">For a bug report on the order of your liked songs. It holds positions and dates only: no song, artist or account.</string>
++    <string name="discord_status_display">Member list text</string>
++    <string name="discord_status_display_summary">What Discord shows under your name. State is the artist by default.</string>
+ </resources>
+diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordPresence.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordPresence.kt
+index 059d0a1..21b3f3c 100644
+--- a/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordPresence.kt
++++ b/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordPresence.kt
+@@ -68,6 +68,8 @@ data class ActivityPayload(
+     @SerialName("start_ms") val startMs: Long? = null,
+     @SerialName("end_ms") val endMs: Long? = null,
+     val buttons: List<Pair<String, String>> = emptyList(),
++    // Member list text: 0 = name, 1 = state, 2 = details.
++    @SerialName("status_display_type") val statusDisplayType: Int? = null,
+ )
+ 
+ object DiscordPresence {
+@@ -97,6 +99,7 @@ object DiscordPresence {
+         startMs: Long? = null,
+         endMs: Long? = null,
+         buttons: List<Pair<String, String>> = emptyList(),
++        statusDisplayType: Int? = null,
+     ): ActivityPayload =
+         ActivityPayload(
+             name = name,
+@@ -115,6 +118,7 @@ object DiscordPresence {
+             startMs = startMs,
+             endMs = endMs,
+             buttons = buttons,
++            statusDisplayType = statusDisplayType,
+         )
+ 
+     fun buildPresenceUpdate(
+@@ -160,6 +164,7 @@ object DiscordPresence {
+         return buildJsonObject {
+             put("name", activity.name.truncateDiscordField(MAX_ACTIVITY_TEXT_BYTES))
+             put("type", activity.type)
++            activity.statusDisplayType?.let { put("status_display_type", it) }
+             activity.applicationId?.let { put("application_id", it) }
+             put("created_at", MetrolistClock.nowMs())
+             activity.details?.let { put("details", it.truncateDiscordField(MAX_ACTIVITY_TEXT_BYTES)) }
+diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordRpcManager.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordRpcManager.kt
+index b739659..5a65393 100644
+--- a/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordRpcManager.kt
++++ b/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordRpcManager.kt
+@@ -533,6 +533,8 @@ object DiscordRpcManager {
+                 startMs = activity.startTimestamp.takeIf { it > 0 },
+                 endMs = activity.endTimestamp?.takeIf { it > 0 },
+                 buttons = buttons,
++                // The "Browsing" placeholder has no artist or song to show.
++                statusDisplayType = Settings.shared.discordStatusDisplayType.toIntOrNull().takeIf { pending.songId != null },
+             )
+         val pendingClear = pendingPresence?.activity == null && pendingPresence != null
+         if (!pendingClear &&
+diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/settings/Settings.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/settings/Settings.kt
+index d008ada..5c2155c 100644
+--- a/shared/src/commonMain/kotlin/com/metrolist/shared/settings/Settings.kt
++++ b/shared/src/commonMain/kotlin/com/metrolist/shared/settings/Settings.kt
+@@ -799,6 +799,7 @@ class Settings(
+     var discordAdvancedMode by preference(false)
+     var discordActivityType by preference("2")
+     var discordActivityName by preference("")
++    var discordStatusDisplayType by preference("0")
+     var discordStateTemplate by preference("{artist.name}")
+     var discordDetailsTemplate by preference("{song.name}")
+     var discordAlbumTemplate by preference(DiscordAlbumTemplateKey, "{album.name}")
+diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/SharedIntegrationsScreen.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/SharedIntegrationsScreen.kt
+index 7f45d2d..1d50ef5 100644
+--- a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/SharedIntegrationsScreen.kt
++++ b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/SharedIntegrationsScreen.kt
+@@ -318,6 +318,12 @@ private fun buildIntegrationsRegistry(
+             SettingsChoice("3", stringResource(Res.string.discord_activity_watching)),
+             SettingsChoice("5", stringResource(Res.string.discord_activity_competing)),
+         )
++    val statusDisplayTypes =
++        listOf(
++            SettingsChoice("0", stringResource(Res.string.discord_activity_name)),
++            SettingsChoice("1", stringResource(Res.string.discord_state)),
++            SettingsChoice("2", stringResource(Res.string.details)),
++        )
+     val presenceStrings = rememberDiscordPresenceStrings()
+     var discordEditMode by remember { mutableStateOf(false) }
+     var discordEditTarget by remember { mutableStateOf<DiscordEditTarget?>(null) }
+@@ -448,6 +454,17 @@ private fun buildIntegrationsRegistry(
+                 if (!it) discordEditMode = false
+                 notifyDiscordChanged()
+             }
++            choice(
++                id = "discordStatusDisplayType",
++                title = stringResource(Res.string.discord_status_display),
++                valueLabel = statusDisplayTypes.firstOrNull { it.id == settings.discordStatusDisplayType }?.label,
++                choices = statusDisplayTypes,
++                selectedChoiceId = settings.discordStatusDisplayType,
++                description = stringResource(Res.string.discord_status_display_summary),
++            ) {
++                settings.discordStatusDisplayType = it
++                notifyDiscordChanged()
++            }
+             if (settings.discordAdvancedMode || showAllDiscordSettings) {
+                 choice(
+                     id = "discordActivityType",
