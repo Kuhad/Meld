@@ -1,4 +1,4 @@
-name: Build status APK
+name: Build status original APK
 
 on:
   workflow_dispatch:
