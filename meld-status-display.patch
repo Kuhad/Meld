@@ -18,18 +18,26 @@ index 7d3749b..0b2e407 100644
 +    <string name="discord_small_image_save">Save</string>
  </resources>
 diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordActivityBuilder.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordActivityBuilder.kt
-index 1b2b528..1dd2929 100644
+index 1b2b528..ba3d493 100644
 --- a/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordActivityBuilder.kt
 +++ b/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordActivityBuilder.kt
-@@ -16,6 +16,7 @@ internal class DiscordTemplateIds(
+@@ -2,6 +2,7 @@ package com.metrolist.shared.discord
+ 
+ import com.metrolist.shared.backup.isYouTubeVideoId
+ import com.metrolist.shared.model.SongItem
++import com.metrolist.shared.settings.Settings
+ 
+ internal class DiscordTemplateIds(
+     song: SongItem?,
+@@ -16,7 +17,6 @@ internal class DiscordTemplateIds(
              .orEmpty()
      val albumId = remote?.album?.id.orEmpty()
  }
-+import com.metrolist.shared.settings.Settings
- 
+-
  object DiscordActivityBuilder {
      fun build(
-@@ -163,6 +164,9 @@ object DiscordActivityBuilder {
+         song: SongItem,
+@@ -163,6 +163,9 @@ object DiscordActivityBuilder {
                  activityName?.takeIf { it.isNotEmpty() } ?: songTitle
              }
  
@@ -39,7 +47,7 @@ index 1b2b528..1dd2929 100644
          return DiscordActivity(
              activityType = activityType,
              name = renderedName,
-@@ -181,13 +185,13 @@ object DiscordActivityBuilder {
+@@ -181,13 +184,13 @@ object DiscordActivityBuilder {
                          songId,
                          artistId,
                          albumId,
