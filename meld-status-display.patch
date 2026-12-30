@@ -103,7 +103,7 @@ index 43989fe..d3c14be 100644
              put("created_at", MetrolistClock.nowMs())
              activity.details?.let { put("details", it.truncateDiscordField(MAX_ACTIVITY_TEXT_BYTES)) }
 diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordRpcManager.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordRpcManager.kt
-index 88e45b6..85cb6ce 100644
+index 88e45b6..d4b59da 100644
 --- a/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordRpcManager.kt
 +++ b/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordRpcManager.kt
 @@ -239,7 +239,7 @@ object DiscordRpcManager {
@@ -129,15 +129,20 @@ index 88e45b6..85cb6ce 100644
      private fun publishActivity(
          pending: PendingActivity,
          force: Boolean,
-@@ -569,6 +576,7 @@ object DiscordRpcManager {
-             startMs = activity.startTimestamp.takeIf { it > 0 },
-             endMs = activity.endTimestamp?.takeIf { it > 0 },
-             buttons = buttons,
+@@ -581,7 +588,11 @@ object DiscordRpcManager {
+     ): Boolean {
+         if (shuttingDown || pendingActivity == null) return false
+         val sender = presenceSender ?: return false
+-        val payload = activityPayload(pending.activity, largeImage, smallImage)
++        val payload =
++            activityPayload(pending.activity, largeImage, smallImage).copy(
++                // The "Browsing" placeholder has no artist or song to show.
 +                statusDisplayType = Settings.shared.discordStatusDisplayType.toIntOrNull().takeIf { pending.songId != null },
-         )
-     }
- 
-@@ -597,7 +605,7 @@ object DiscordRpcManager {
++            )
+         // Playback can change between a manual correction and READY on the replacement socket.
+         val rejected = gatewayRejection.value?.activity
+         if (rejected != null && DiscordPresence.samePublishedActivity(rejected, payload)) {
+@@ -597,7 +608,7 @@ object DiscordRpcManager {
          val generation = ++presenceGeneration
          val attempt = PresenceAttempt(generation, payload)
          pendingPresence = attempt
@@ -146,7 +151,7 @@ index 88e45b6..85cb6ce 100644
          Logger.i(TAG, "presence attempt generation=$generation images=${largeImage != null || smallImage != null}")
          sender.submit(
              json,
-@@ -661,7 +669,7 @@ object DiscordRpcManager {
+@@ -661,7 +672,7 @@ object DiscordRpcManager {
          val generation = presenceGeneration
          val attempt = PresenceAttempt(generation, null)
          pendingPresence = attempt
@@ -155,7 +160,7 @@ index 88e45b6..85cb6ce 100644
          Logger.i(TAG, "presence clear attempt")
          sender.submit(
              json,
-@@ -905,7 +913,7 @@ object DiscordRpcManager {
+@@ -905,7 +916,7 @@ object DiscordRpcManager {
          fun current() = gateway === activeGateway && activeGateway.isCurrent(event.generation) && !shuttingDown
          if (!current()) return
          if (event is GatewayEvent.Ready && connectionAllowed()) {
@@ -164,7 +169,7 @@ index 88e45b6..85cb6ce 100644
              val sent = activeGateway.sendPresenceAndAwait(clear, source = null, expectedGeneration = event.generation)
              if (!sent) PlaybackEventLog.warn(PlaybackEventKind.SYNC, "Discord initial presence clear failed.")
          }
-@@ -1009,7 +1017,7 @@ object DiscordRpcManager {
+@@ -1009,7 +1020,7 @@ object DiscordRpcManager {
                      flushDiscordPresenceBeforeClose(shouldClear) { clearPresence ->
                          val finalFrame =
                              if (clearPresence) {
