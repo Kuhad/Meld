@@ -1,0 +1,310 @@
+diff --git a/shared/src/commonMain/composeResources/values/strings_meld.xml b/shared/src/commonMain/composeResources/values/strings_meld.xml
+index 7d3749b..0b2e407 100644
+--- a/shared/src/commonMain/composeResources/values/strings_meld.xml
++++ b/shared/src/commonMain/composeResources/values/strings_meld.xml
+@@ -209,4 +209,14 @@
+     <string name="meld_spotify_paused_notice">Spotify is switched off in Meld. Switch it back on in the Spotify settings to open this.</string>
+     <string name="meld_spotify_in_library">Spotify in the Library list</string>
+     <string name="meld_spotify_in_library_description">When off, your Spotify playlists, albums and artists are not mixed into the Library: they are shown only under the Spotify filter.</string>
++    <string name="discord_status_display">Prominent Text</string>
++    <string name="discord_status_display_summary">What Discord shows under your name. State is the artist by default.</string>
++    <string name="discord_online_status">Online status</string>
++    <string name="discord_online_status_online">Online</string>
++    <string name="discord_online_status_idle">Idle</string>
++    <string name="discord_online_status_dnd">Do Not Disturb</string>
++    <string name="discord_online_status_hint">Rich presence sends your chosen status to Discord, including when playback stops.</string>
++    <string name="discord_small_image">Custom small image</string>
++    <string name="discord_small_image_summary">Image link (https). Leave empty for the artist picture.</string>
++    <string name="discord_small_image_save">Save</string>
+ </resources>
+diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordActivityBuilder.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordActivityBuilder.kt
+index 1b2b528..1dd2929 100644
+--- a/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordActivityBuilder.kt
++++ b/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordActivityBuilder.kt
+@@ -16,6 +16,7 @@ internal class DiscordTemplateIds(
+             .orEmpty()
+     val albumId = remote?.album?.id.orEmpty()
+ }
++import com.metrolist.shared.settings.Settings
+ 
+ object DiscordActivityBuilder {
+     fun build(
+@@ -163,6 +164,9 @@ object DiscordActivityBuilder {
+                 activityName?.takeIf { it.isNotEmpty() } ?: songTitle
+             }
+ 
++        // A custom image link takes the place of the artist picture on every song.
++        val customSmallImage = Settings.shared.discordSmallImageUrl.trim().takeIf { it.startsWith("https://") }
++
+         return DiscordActivity(
+             activityType = activityType,
+             name = renderedName,
+@@ -181,13 +185,13 @@ object DiscordActivityBuilder {
+                         songId,
+                         artistId,
+                         albumId,
+-                        unknownAlbum,
+-                    )
++                        unknownAlbum = "",
++                    ).takeIf { it.isNotBlank() }
+                 } else {
+                     albumName
+                 },
+-            smallImage = artistThumbnail,
+-            smallText = artistName,
++            smallImage = customSmallImage ?: artistThumbnail,
++            smallText = if (customSmallImage != null) renderedName else artistName,
+             button1Label = renderedBtn1Label,
+             button1Url = renderedBtn1Url,
+             button2Label = renderedBtn2Label,
+diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordPresence.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordPresence.kt
+index 43989fe..d3c14be 100644
+--- a/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordPresence.kt
++++ b/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordPresence.kt
+@@ -73,6 +73,8 @@ data class ActivityPayload(
+     @SerialName("start_ms") val startMs: Long? = null,
+     @SerialName("end_ms") val endMs: Long? = null,
+     val buttons: List<Pair<String, String>> = emptyList(),
++    // Member list text: 0 = name, 1 = state, 2 = details.
++    @SerialName("status_display_type") val statusDisplayType: Int? = null,
+ )
+ 
+ object DiscordPresence {
+@@ -101,6 +103,7 @@ object DiscordPresence {
+         startMs: Long? = null,
+         endMs: Long? = null,
+         buttons: List<Pair<String, String>> = emptyList(),
++        statusDisplayType: Int? = null,
+     ): ActivityPayload =
+         ActivityPayload(
+             name = name,
+@@ -120,6 +123,7 @@ object DiscordPresence {
+             startMs = startMs,
+             endMs = endMs,
+             buttons = buttons,
++            statusDisplayType = statusDisplayType,
+         )
+ 
+     fun buildPresenceUpdate(
+@@ -173,6 +177,7 @@ object DiscordPresence {
+         return buildJsonObject {
+             put("name", activity.name.truncateDiscordField(MAX_ACTIVITY_TEXT_BYTES))
+             put("type", activity.type)
++            activity.statusDisplayType?.let { put("status_display_type", it) }
+             activity.applicationId?.let { put("application_id", it) }
+             put("created_at", MetrolistClock.nowMs())
+             activity.details?.let { put("details", it.truncateDiscordField(MAX_ACTIVITY_TEXT_BYTES)) }
+diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordRpcManager.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordRpcManager.kt
+index 88e45b6..85cb6ce 100644
+--- a/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordRpcManager.kt
++++ b/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordRpcManager.kt
+@@ -239,7 +239,7 @@ object DiscordRpcManager {
+         refreshRetryJob?.cancel()
+         refreshRetryJob = null
+         val finalFrame =
+-            if (ready) DiscordPresence.buildPresenceUpdate(PresenceStatus.Online, activities = emptyList()) else null
++            if (ready) DiscordPresence.buildPresenceUpdate(chosenStatus(), activities = emptyList()) else null
+         presenceSender?.reset()
+         imageResolutionJob?.cancel()
+         imageResolutionJob = null
+@@ -480,6 +480,13 @@ object DiscordRpcManager {
+             }
+     }
+ 
++    private fun chosenStatus(): PresenceStatus =
++        when (Settings.shared.discordOnlineStatus) {
++            "idle" -> PresenceStatus.Idle
++            "dnd" -> PresenceStatus.Dnd
++            else -> PresenceStatus.Online
++        }
++
+     private fun publishActivity(
+         pending: PendingActivity,
+         force: Boolean,
+@@ -569,6 +576,7 @@ object DiscordRpcManager {
+             startMs = activity.startTimestamp.takeIf { it > 0 },
+             endMs = activity.endTimestamp?.takeIf { it > 0 },
+             buttons = buttons,
++                statusDisplayType = Settings.shared.discordStatusDisplayType.toIntOrNull().takeIf { pending.songId != null },
+         )
+     }
+ 
+@@ -597,7 +605,7 @@ object DiscordRpcManager {
+         val generation = ++presenceGeneration
+         val attempt = PresenceAttempt(generation, payload)
+         pendingPresence = attempt
+-        val json = DiscordPresence.buildPresenceUpdate(pending.status, activities = listOf(payload))
++        val json = DiscordPresence.buildPresenceUpdate(chosenStatus(), activities = listOf(payload))
+         Logger.i(TAG, "presence attempt generation=$generation images=${largeImage != null || smallImage != null}")
+         sender.submit(
+             json,
+@@ -661,7 +669,7 @@ object DiscordRpcManager {
+         val generation = presenceGeneration
+         val attempt = PresenceAttempt(generation, null)
+         pendingPresence = attempt
+-        val json = DiscordPresence.buildPresenceUpdate(PresenceStatus.Online, activities = emptyList())
++        val json = DiscordPresence.buildPresenceUpdate(chosenStatus(), activities = emptyList())
+         Logger.i(TAG, "presence clear attempt")
+         sender.submit(
+             json,
+@@ -905,7 +913,7 @@ object DiscordRpcManager {
+         fun current() = gateway === activeGateway && activeGateway.isCurrent(event.generation) && !shuttingDown
+         if (!current()) return
+         if (event is GatewayEvent.Ready && connectionAllowed()) {
+-            val clear = DiscordPresence.buildPresenceUpdate(PresenceStatus.Online, activities = emptyList())
++            val clear = DiscordPresence.buildPresenceUpdate(chosenStatus(), activities = emptyList())
+             val sent = activeGateway.sendPresenceAndAwait(clear, source = null, expectedGeneration = event.generation)
+             if (!sent) PlaybackEventLog.warn(PlaybackEventKind.SYNC, "Discord initial presence clear failed.")
+         }
+@@ -1009,7 +1017,7 @@ object DiscordRpcManager {
+                     flushDiscordPresenceBeforeClose(shouldClear) { clearPresence ->
+                         val finalFrame =
+                             if (clearPresence) {
+-                                DiscordPresence.buildPresenceUpdate(PresenceStatus.Online, activities = emptyList())
++                                DiscordPresence.buildPresenceUpdate(chosenStatus(), activities = emptyList())
+                             } else {
+                                 null
+                             }
+diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/settings/Settings.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/settings/Settings.kt
+index e6b9ece..b4c67b4 100644
+--- a/shared/src/commonMain/kotlin/com/metrolist/shared/settings/Settings.kt
++++ b/shared/src/commonMain/kotlin/com/metrolist/shared/settings/Settings.kt
+@@ -649,7 +649,7 @@ class Settings(
+     var skipSilence by preference(false)
+     var skipSilenceInstant by preference(false)
+     var keepPausedOnSongChange by preference(KeepPausedOnSongChangeKey, false)
+-    var playAlongsideOtherApps by preference(PlayAlongsideOtherAppsKey, false)
++    var playAlongsideOtherApps by preference(PlayAlongsideOtherAppsKey, true)
+     var autoSkipNextOnError by preference(false)
+     var seekExtraSeconds by preference(false)
+     var seekDurationSeconds by preference(SeekDurationSecondsKey, 10)
+@@ -925,16 +925,19 @@ class Settings(
+     var keepScreenOnMode by preference(KeepScreenOnMode.NEVER)
+     var enableDiscordIntegration by preference(false)
+     var discordRpcShowArtistIcon by preference(true)
+-    var discordAdvancedMode by preference(false)
++    var discordAdvancedMode by preference(true)
+     var discordActivityType by preference("2")
+-    var discordActivityName by preference("")
++    var discordActivityName by preference("YouTube Music")
++    var discordStatusDisplayType by preference("1")
++    var discordOnlineStatus by preference("idle")
++    var discordSmallImageUrl by preference("https://raw.githubusercontent.com/Kuhad/Meld/main/ytm.png")
+     var discordStateTemplate by preference("{artist.name}")
+     var discordDetailsTemplate by preference("{song.name}")
+     var discordAlbumTemplate by preference(DiscordAlbumTemplateKey, "{album.name}")
+     var discordButton1Enabled by preference(true)
+     var discordButton1Text by preference("Listen on YouTube Music")
+     var discordButton1Url by preference("{song.url}")
+-    var discordButton2Enabled by preference(true)
++    var discordButton2Enabled by preference(false)
+     var discordButton2Text by preference("Visit Meld")
+     var discordButton2Url by preference("https://github.com/FrancescoGrazioso/Meld")
+     var discordUsername by preference("")
+diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/SharedIntegrationsScreen.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/SharedIntegrationsScreen.kt
+index 121b044..97c111f 100644
+--- a/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/SharedIntegrationsScreen.kt
++++ b/shared/src/commonMain/kotlin/com/metrolist/shared/ui/settings/SharedIntegrationsScreen.kt
+@@ -319,7 +319,20 @@ private fun buildIntegrationsRegistry(
+             SettingsChoice("3", stringResource(Res.string.discord_activity_watching)),
+             SettingsChoice("5", stringResource(Res.string.discord_activity_competing)),
+         )
++    val statusDisplayTypes =
++        listOf(
++            SettingsChoice("0", stringResource(Res.string.discord_activity_name)),
++            SettingsChoice("1", stringResource(Res.string.discord_state)),
++            SettingsChoice("2", stringResource(Res.string.details)),
++        )
++    val onlineStatuses =
++        listOf(
++            SettingsChoice("online", stringResource(Res.string.discord_online_status_online)),
++            SettingsChoice("idle", stringResource(Res.string.discord_online_status_idle)),
++            SettingsChoice("dnd", stringResource(Res.string.discord_online_status_dnd)),
++        )
+     val presenceStrings = rememberDiscordPresenceStrings()
++    var smallImageDraft by remember { mutableStateOf<String?>(null) }
+     val scope = rememberCoroutineScope()
+     var discordEditMode by remember { mutableStateOf(false) }
+     var discordEditTarget by remember { mutableStateOf<DiscordEditTarget?>(null) }
+@@ -400,7 +413,7 @@ private fun buildIntegrationsRegistry(
+         group(
+             "discordPresence",
+             stringResource(Res.string.settings),
+-            description = stringResource(Res.string.discord_presence_status_warning),
++            description = stringResource(Res.string.discord_online_status_hint),
+             enabled = discordSettingsEnabled,
+         ) {
+             if (settings.enableDiscordIntegration) {
+@@ -451,6 +464,36 @@ private fun buildIntegrationsRegistry(
+                 notifyDiscordChanged()
+             }
+             if (settings.discordAdvancedMode || showAllDiscordSettings) {
++            action(
++                id = "discordSmallImageUrl",
++                title = stringResource(Res.string.discord_small_image),
++                description =
++                    settings.discordSmallImageUrl.ifBlank { stringResource(Res.string.discord_small_image_summary) },
++                enabled = discordSettingsEnabled,
++            ) {
++                smallImageDraft = settings.discordSmallImageUrl
++            }
++            choice(
++                id = "discordOnlineStatus",
++                title = stringResource(Res.string.discord_online_status),
++                valueLabel = onlineStatuses.firstOrNull { it.id == settings.discordOnlineStatus }?.label,
++                choices = onlineStatuses,
++                selectedChoiceId = settings.discordOnlineStatus,
++            ) {
++                settings.discordOnlineStatus = it
++                notifyDiscordChanged()
++            }
++            choice(
++                id = "discordStatusDisplayType",
++                title = stringResource(Res.string.discord_status_display),
++                valueLabel = statusDisplayTypes.firstOrNull { it.id == settings.discordStatusDisplayType }?.label,
++                choices = statusDisplayTypes,
++                selectedChoiceId = settings.discordStatusDisplayType,
++                description = stringResource(Res.string.discord_status_display_summary),
++            ) {
++                settings.discordStatusDisplayType = it
++                notifyDiscordChanged()
++            }
+                 choice(
+                     id = "discordActivityType",
+                     title = stringResource(Res.string.discord_activity_type),
+@@ -581,6 +624,35 @@ private fun buildIntegrationsRegistry(
+                 },
+             )
+         }
++        smallImageDraft?.let { draft ->
++            AlertDialog(
++                onDismissRequest = { smallImageDraft = null },
++                title = { Text(stringResource(Res.string.discord_small_image)) },
++                text = {
++                    OutlinedTextField(
++                        value = draft,
++                        onValueChange = { smallImageDraft = it },
++                        label = { Text(stringResource(Res.string.discord_small_image_summary)) },
++                        singleLine = true,
++                    )
++                },
++                confirmButton = {
++                    TextButton(
++                        onClick = {
++                            settings.discordSmallImageUrl = draft.trim()
++                            smallImageDraft = null
++                            notifyDiscordChanged()
++                        },
++                        shapes = ButtonDefaults.shapes(),
++                    ) { Text(stringResource(Res.string.discord_small_image_save)) }
++                },
++                dismissButton = {
++                    TextButton(onClick = { smallImageDraft = null }, shapes = ButtonDefaults.shapes()) {
++                        Text(stringResource(Res.string.cancel))
++                    }
++                },
++            )
++        }
+         if (confirmDiscordLogout && discordLoggedIn) {
+             AlertDialog(
+                 onDismissRequest = { confirmDiscordLogout = false },
