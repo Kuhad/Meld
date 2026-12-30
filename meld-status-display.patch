@@ -66,10 +66,18 @@ index 1b2b528..ba3d493 100644
              button1Url = renderedBtn1Url,
              button2Label = renderedBtn2Label,
 diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordPresence.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordPresence.kt
-index 43989fe..d3c14be 100644
+index 43989fe..5210014 100644
 --- a/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordPresence.kt
 +++ b/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordPresence.kt
-@@ -73,6 +73,8 @@ data class ActivityPayload(
+@@ -1,6 +1,7 @@
+ package com.metrolist.shared.discord
+ 
+ import com.metrolist.shared.listentogether.isAllowedRemoteArtworkUrl
++import com.metrolist.shared.settings.Settings
+ import com.metrolist.shared.utils.MetrolistClock
+ import io.ktor.http.Url
+ import kotlinx.serialization.SerialName
+@@ -73,6 +74,8 @@ data class ActivityPayload(
      @SerialName("start_ms") val startMs: Long? = null,
      @SerialName("end_ms") val endMs: Long? = null,
      val buttons: List<Pair<String, String>> = emptyList(),
@@ -78,7 +86,7 @@ index 43989fe..d3c14be 100644
  )
  
  object DiscordPresence {
-@@ -101,6 +103,7 @@ object DiscordPresence {
+@@ -101,6 +104,7 @@ object DiscordPresence {
          startMs: Long? = null,
          endMs: Long? = null,
          buttons: List<Pair<String, String>> = emptyList(),
@@ -86,7 +94,7 @@ index 43989fe..d3c14be 100644
      ): ActivityPayload =
          ActivityPayload(
              name = name,
-@@ -120,6 +123,7 @@ object DiscordPresence {
+@@ -120,6 +124,7 @@ object DiscordPresence {
              startMs = startMs,
              endMs = endMs,
              buttons = buttons,
@@ -94,7 +102,7 @@ index 43989fe..d3c14be 100644
          )
  
      fun buildPresenceUpdate(
-@@ -173,6 +177,7 @@ object DiscordPresence {
+@@ -173,6 +178,7 @@ object DiscordPresence {
          return buildJsonObject {
              put("name", activity.name.truncateDiscordField(MAX_ACTIVITY_TEXT_BYTES))
              put("type", activity.type)
@@ -102,6 +110,20 @@ index 43989fe..d3c14be 100644
              activity.applicationId?.let { put("application_id", it) }
              put("created_at", MetrolistClock.nowMs())
              activity.details?.let { put("details", it.truncateDiscordField(MAX_ACTIVITY_TEXT_BYTES)) }
+@@ -238,7 +244,12 @@ private fun String?.discordLink(limit: Int): String? = this?.takeIf { it.length
+ 
+ internal fun String?.discordArtworkUrl(): String? {
+     if (this == null || startsWith("mp:external/")) return this
+-    return takeIf { it.startsWith("https://", ignoreCase = true) && it.hasWebAuthority() && isAllowedRemoteArtworkUrl(it) }
++    // The image link set by the user is allowed from any host.
++    return takeIf {
++        it.startsWith("https://", ignoreCase = true) &&
++            it.hasWebAuthority() &&
++            (isAllowedRemoteArtworkUrl(it) || it == Settings.shared.discordSmallImageUrl.trim())
++    }
+ }
+ 
+ private fun String.webUrl(): Url? {
 diff --git a/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordRpcManager.kt b/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordRpcManager.kt
 index 88e45b6..d4b59da 100644
 --- a/shared/src/commonMain/kotlin/com/metrolist/shared/discord/DiscordRpcManager.kt
